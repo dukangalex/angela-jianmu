@@ -22,6 +22,10 @@
 - WARP 注册：原 fscarmen/warp（GitLab）的远程 api.sh 方法已由本地实现替代（openssl 本机生成密钥对、只向 Cloudflare 官方接口注册），不再执行任何远程脚本，见 docs/AUDIT.md 疑点 E
 - s6-overlay（Docker 镜像）：just-containers/s6-overlay
 
+## 功能借鉴致谢
+
+- 「屏蔽中国大陆域名 + IP」与「屏蔽中国国内应用」两项服务端开关，功能设计借鉴 **mack-a/v2ray-agent**（八合一脚本，GPL-3.0）：https://github.com/mack-a/v2ray-agent —— 仅借鉴功能设计，按 sing-box 规则语法自家实现，未复制其代码。
+
 ## 自有化剥离说明
 
 按自有化口径，README 中厂商赞助推广内容（原「感谢赞助商」节：SharonNetworks、vps.town）已剥离；该节属推广版位、非致谢，本文件致谢名单不受影响。安全审计与剥离全记录见 [docs/AUDIT.md](docs/AUDIT.md)。

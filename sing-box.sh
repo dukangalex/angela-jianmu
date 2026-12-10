@@ -31,6 +31,8 @@ IS_ARGO=''  # Argo 状态；留空时由 argo.service 自动探测
 ARGO_EXPLICIT=false  # ARGO 是否由配置或命令行显式设置
 SUBSCRIBE_EXPLICIT=false  # SUBSCRIBE 是否显式设置；用于区分显式 false 与留空默认
 SUBSCRIBE_DYNAMIC_INTENT=false  # SUBSCRIBE=dynamic 的安装期意图
+BLOCK_CN=''  # C-01 屏蔽中国大陆域名+IP；留空=沿用现有配置状态，默认关。可经 --BLOCK_CN / 配置文件 / sb -G / 已装菜单设置
+BLOCK_CN_APP=''  # C-02 屏蔽中国国内应用（主流厂商域名集）；留空=沿用现有配置状态，默认关。可经 --BLOCK_CN_APP / 配置文件 / sb -H / 已装菜单设置
 IS_DYNAMIC_SUB=''  # 动态订阅状态；留空时由 nginx.conf 自动探测
 ARGO_INSTALLED=false  # Argo 守护进程文件是否存在
 ARGO_RUNNING=false  # Argo 服务当前是否运行
@@ -483,6 +485,14 @@ E[214]="Invalid subscription value: \${VALUE}. Use true, false, or dynamic."
 C[214]="无效的订阅值：\${VALUE}。请使用 true、false 或 dynamic。"
 E[215]="Failed to download subscription templates."
 C[215]="下载订阅模板失败。"
+E[216]="Block mainland China domains + IPs (sb -g)"
+C[216]="屏蔽中国大陆域名 + IP (sb -g)"
+E[217]="Block mainland China domains + IPs"
+C[217]="屏蔽中国大陆域名 + IP"
+E[218]="Block mainland China apps (sb -h)"
+C[218]="屏蔽中国国内应用 (sb -h)"
+E[219]="Block mainland China apps"
+C[219]="屏蔽中国国内应用"
 
 # 自定义字体彩色，read 函数
 warning() { echo -e "\033[31m\033[01m$*\033[0m"; }  # 红色
@@ -2146,6 +2156,85 @@ change_warp_account_apply() {
 }
 
 # ===================== 更换 WARP 账户 END =====================
+
+# ===================== 屏蔽开关（C-01 大陆域名+IP / C-02 国内应用） =====================
+# 已装状态下切换：jq 原子改 03_route.json → sing-box check → SIGHUP 热加载；失败自动回滚 .bak
+block_rule_tags() {
+  if [ "$1" = 'cn' ]; then
+    echo 'geosite-cn geoip-cn'
+  else
+    echo 'geosite-tencent geosite-alibaba geosite-baidu geosite-bytedance geosite-bilibili geosite-netease geosite-xiaomi geosite-jd geosite-meituan geosite-kuaishou'
+  fi
+}
+
+toggle_block_rule() {
+  local KIND="$1" MARKER NAME_TEXT TAGS ROUTE_FILE DEFS_JSON SET_JSON T
+  if [ "$KIND" = 'cn' ]; then MARKER='geosite-cn'; NAME_TEXT=$(text 217); else MARKER='geosite-tencent'; NAME_TEXT=$(text 219); fi
+  TAGS=$(block_rule_tags "$KIND")
+
+  check_install
+  [ "${STATUS[0]}" = "$(text 26)" ] && error "\n Sing-box $(text 26) \n"
+  ROUTE_FILE="${WORK_DIR}/conf/03_route.json"
+  [ -s "$ROUTE_FILE" ] || error "\n $NAME_TEXT $(text 38) \n"
+
+  cp "$ROUTE_FILE" "$ROUTE_FILE.bak"
+  DEFS_JSON=''; SET_JSON=''
+  for T in $TAGS; do
+    # geoip-* 规则集在 SagerNet/sing-geoip 仓，geosite-* 在 sing-geosite 仓
+    case "$T" in geoip-*) RS_REPO='sing-geoip' ;; *) RS_REPO='sing-geosite' ;; esac
+    DEFS_JSON="${DEFS_JSON:+$DEFS_JSON,}{\"tag\":\"$T\",\"type\":\"remote\",\"format\":\"binary\",\"url\":\"https://raw.githubusercontent.com/SagerNet/$RS_REPO/rule-set/$T.srs\"}"
+    SET_JSON="${SET_JSON:+$SET_JSON,}\"$T\""
+  done
+
+  if grep -q "\"$MARKER\"" "$ROUTE_FILE"; then
+    # 关闭：删引用了本组任一规则集的 reject 规则 + 删本组 rule_set 定义
+    jq_exec --argjson tags "[$SET_JSON]" --arg kind "$KIND" '
+      .route.rules |= map(select( ((.action // "") == "reject" and ([(.rule_set // [])[] | . as $x | select($tags | index($x) != null)] | length) > 0) | not ))
+      | .route.rules |= map(select( ($kind == "cn" and (.action // "") == "resolve" and (.domain == null) and (.rule_set == null) and (.outbound == null)) | not ))
+      | .route.rule_set |= map(select(.tag as $t | $tags | index($t) == null))
+    ' "$ROUTE_FILE" > "$ROUTE_FILE.tmp" 2>/dev/null
+    local TARGET_STATE=27
+  else
+    # 开启：补 rule_set 定义（去重），reject 规则插到 sniff 之后
+    jq_exec --argjson defs "[$DEFS_JSON]" --argjson setnames "[$SET_JSON]" --arg kind "$KIND" '
+      .route.rule_set = (((.route.rule_set // []) | map(select(.tag as $t | ($defs | map(.tag) | index($t) == null)))) + $defs)
+      | .route.rules = (
+          [ .route.rules[] | select(.action == "sniff") ]
+          + (if $kind == "cn" then [{"action": "resolve"}] else [] end)
+          + [ {"rule_set": $setnames, "action": "reject"} ]
+          + [ .route.rules[] | select(.action != "sniff") ]
+        )
+    ' "$ROUTE_FILE" > "$ROUTE_FILE.tmp" 2>/dev/null
+    local TARGET_STATE=28
+  fi
+
+  if [ -s "$ROUTE_FILE.tmp" ]; then
+    mv "$ROUTE_FILE.tmp" "$ROUTE_FILE"
+    if ${WORK_DIR}/sing-box check -C ${WORK_DIR}/conf >/dev/null 2>&1; then
+      local SB_PID_AFTER
+      cmd_systemctl reload sing-box >/dev/null 2>&1
+      sleep 1
+      if [ "$SYSTEM" = 'Alpine' ]; then
+        SB_PID_AFTER=$(cat /var/run/sing-box.pid 2>/dev/null)
+      else
+        SB_PID_AFTER=$(systemctl show -p MainPID sing-box 2>/dev/null | awk -F= '{print $2}')
+      fi
+      if [ -n "$SB_PID_AFTER" ] && [ "$SB_PID_AFTER" != '0' ]; then
+        rm -f "$ROUTE_FILE.bak"
+        info "\n $NAME_TEXT: $(text $TARGET_STATE) $(text 37) \n"
+        return 0
+      fi
+    fi
+  fi
+  mv -f "$ROUTE_FILE.bak" "$ROUTE_FILE"
+  cmd_systemctl reload sing-box >/dev/null 2>&1
+  error "\n $NAME_TEXT: $(text $TARGET_STATE) $(text 38) \n"
+}
+
+toggle_block_cn() { toggle_block_rule cn; }
+toggle_block_cn_app() { toggle_block_rule app; }
+# ===================== 屏蔽开关 END =====================
+
 
 
 # 输入 Reality 密钥
@@ -4920,14 +5009,12 @@ EOF
   # geosite-openai 规则集与分流规则；无 TUN 时保留通用 sniff / resolve 规则即可
   local OPENAI_RULE_SET OPENAI_RULES
   if [ "$IS_TUN" = 'is_tun' ]; then
-    OPENAI_RULE_SET='[
-            {
+    OPENAI_RULE_SET='{
                 "tag":"geosite-openai",
                 "type":"remote",
                 "format":"binary",
                 "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-openai.srs"
-            }
-        ]'
+            }'
     OPENAI_RULES=",
             {
                 \"action\": \"resolve\",
@@ -4953,19 +5040,147 @@ EOF
                 \"outbound\":\"${CHATGPT_OUT:-direct}\"
             }"
   else
-    OPENAI_RULE_SET='[]'
+    OPENAI_RULE_SET=''
     OPENAI_RULES=''
   fi
+
+  # C-01 / C-02 屏蔽开关判定：显式变量（--BLOCK_CN / --BLOCK_CN_APP / 配置文件）优先；
+  # 未显式设置时沿用现有 03_route.json 的状态，协议变更等重生配置不丢开关。默认关。
+  case "$(printf '%s' "${BLOCK_CN:-}" | tr '[:upper:]' '[:lower:]')" in
+    true|y|yes|1) BLOCK_CN=true ;;
+    false|n|no|0) BLOCK_CN=false ;;
+    *) if [ -s ${WORK_DIR}/conf/03_route.json ] && grep -q '"geosite-cn"' ${WORK_DIR}/conf/03_route.json; then BLOCK_CN=true; else BLOCK_CN=false; fi ;;
+  esac
+  case "$(printf '%s' "${BLOCK_CN_APP:-}" | tr '[:upper:]' '[:lower:]')" in
+    true|y|yes|1) BLOCK_CN_APP=true ;;
+    false|n|no|0) BLOCK_CN_APP=false ;;
+    *) if [ -s ${WORK_DIR}/conf/03_route.json ] && grep -q '"geosite-tencent"' ${WORK_DIR}/conf/03_route.json; then BLOCK_CN_APP=true; else BLOCK_CN_APP=false; fi ;;
+  esac
+
+  local BLOCKCN_RULE_SET='' BLOCKCN_RULES='' BLOCKAPP_RULE_SET='' BLOCKAPP_RULES=''
+  if [ "$BLOCK_CN" = 'true' ]; then
+    BLOCKCN_RULE_SET='{
+                "tag":"geosite-cn",
+                "type":"remote",
+                "format":"binary",
+                "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs"
+            },
+            {
+                "tag":"geoip-cn",
+                "type":"remote",
+                "format":"binary",
+                "url":"https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+            }'
+    BLOCKCN_RULES=",
+            {
+                \"action\": \"resolve\"
+            },
+            {
+                \"rule_set\":[
+                    \"geosite-cn\",
+                    \"geoip-cn\"
+                ],
+                \"action\": \"reject\"
+            }"
+  fi
+  if [ "$BLOCK_CN_APP" = 'true' ]; then
+    BLOCKAPP_RULE_SET='            {
+                    "tag":"geosite-tencent",
+                    "type":"remote",
+                    "format":"binary",
+                    "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-tencent.srs"
+                },
+            {
+                    "tag":"geosite-alibaba",
+                    "type":"remote",
+                    "format":"binary",
+                    "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-alibaba.srs"
+                },
+            {
+                    "tag":"geosite-baidu",
+                    "type":"remote",
+                    "format":"binary",
+                    "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-baidu.srs"
+                },
+            {
+                    "tag":"geosite-bytedance",
+                    "type":"remote",
+                    "format":"binary",
+                    "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-bytedance.srs"
+                },
+            {
+                    "tag":"geosite-bilibili",
+                    "type":"remote",
+                    "format":"binary",
+                    "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-bilibili.srs"
+                },
+            {
+                    "tag":"geosite-netease",
+                    "type":"remote",
+                    "format":"binary",
+                    "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-netease.srs"
+                },
+            {
+                    "tag":"geosite-xiaomi",
+                    "type":"remote",
+                    "format":"binary",
+                    "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-xiaomi.srs"
+                },
+            {
+                    "tag":"geosite-jd",
+                    "type":"remote",
+                    "format":"binary",
+                    "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-jd.srs"
+                },
+            {
+                    "tag":"geosite-meituan",
+                    "type":"remote",
+                    "format":"binary",
+                    "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-meituan.srs"
+                },
+            {
+                    "tag":"geosite-kuaishou",
+                    "type":"remote",
+                    "format":"binary",
+                    "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-kuaishou.srs"
+                }'
+    BLOCKAPP_RULES=",
+            {
+                \"rule_set\":[
+                    \"geosite-tencent\",
+                    \"geosite-alibaba\",
+                    \"geosite-baidu\",
+                    \"geosite-bytedance\",
+                    \"geosite-bilibili\",
+                    \"geosite-netease\",
+                    \"geosite-xiaomi\",
+                    \"geosite-jd\",
+                    \"geosite-meituan\",
+                    \"geosite-kuaishou\"
+                ],
+                \"action\": \"reject\"
+            }"
+  fi
+
+  local ROUTE_RULE_SET='[]' RS_JOINED=''
+  RS_JOINED="$OPENAI_RULE_SET"
+  [ -n "$BLOCKCN_RULE_SET" ] && RS_JOINED="${RS_JOINED:+${RS_JOINED},
+            }${BLOCKCN_RULE_SET}"
+  [ -n "$BLOCKAPP_RULE_SET" ] && RS_JOINED="${RS_JOINED:+${RS_JOINED},
+            }${BLOCKAPP_RULE_SET}"
+  [ -n "$RS_JOINED" ] && ROUTE_RULE_SET="[
+            ${RS_JOINED}
+        ]"
 
   cat > ${WORK_DIR}/conf/03_route.json << EOF
 {
     "route":{
         "default_http_client": "http-client-direct",
-        "rule_set":${OPENAI_RULE_SET},
+        "rule_set":${ROUTE_RULE_SET},
         "rules":[
             {
                 "action": "sniff"
-            }${OPENAI_RULES}
+            }${BLOCKCN_RULES}${BLOCKAPP_RULES}${OPENAI_RULES}
         ]
     }
 }
@@ -7593,6 +7808,8 @@ menu_setting() {
     OPTION[6]="6 .  $(text 31)"
     OPTION[7]="7 .  $(text 62)"
     OPTION[8]="8 .  $(text 33)"
+    OPTION[9]="9 .  $(text 216)"
+    OPTION[10]="10 .  $(text 218)"
 
     ACTION[1]() { export_list; exit 0; }
 
@@ -7624,6 +7841,8 @@ menu_setting() {
     ACTION[6]() { version; exit; }
     ACTION[7]() { change_protocols; exit; }
     ACTION[8]() { uninstall; exit; }
+    ACTION[9]() { toggle_block_cn; exit; }
+    ACTION[10]() { toggle_block_cn_app; exit; }
   else
     OPTION[1]="1.  $(text 115)"
     OPTION[2]="2.  $(text 34) + Argo + $(text 80) $(text 89)"
@@ -7946,6 +8165,26 @@ for z in ${!ALL_PARAMETER[@]}; do
       ;;
     --REALITY_PRIVATE )
       ((z++)); REALITY_PRIVATE=${ALL_PARAMETER[z]}
+      ;;
+    --BLOCK_CN )
+      ((z++))
+      case "$(printf '%s' "${ALL_PARAMETER[z]}" | tr '[:upper:]' '[:lower:]')" in
+        true|y|yes|1) BLOCK_CN=true ;;
+        false|n|no|0) BLOCK_CN=false ;;
+      esac
+      ;;
+    --BLOCK_CN_APP )
+      ((z++))
+      case "$(printf '%s' "${ALL_PARAMETER[z]}" | tr '[:upper:]' '[:lower:]')" in
+        true|y|yes|1) BLOCK_CN_APP=true ;;
+        false|n|no|0) BLOCK_CN_APP=false ;;
+      esac
+      ;;
+    -G )
+      toggle_block_cn; exit 0
+      ;;
+    -H )
+      toggle_block_cn_app; exit 0
       ;;
   esac
 done

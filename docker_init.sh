@@ -281,6 +281,119 @@ EOF
 }
 EOF
 
+
+  # C-01 / C-02 屏蔽开关（环境变量 BLOCK_CN / BLOCK_CN_APP=true 开启，默认关）
+  DOCKER_BLOCK_RS=''; DOCKER_BLOCK_RULES=''
+  case "$(printf '%s' "${BLOCK_CN:-}" | tr '[:upper:]' '[:lower:]')" in
+    true|y|yes|1)
+      DOCKER_BLOCK_RS=',
+            {
+                "tag":"geosite-cn",
+                "type":"remote",
+                "format":"binary",
+                "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs"
+            },
+            {
+                "tag":"geoip-cn",
+                "type":"remote",
+                "format":"binary",
+                "url":"https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+            }'
+      DOCKER_BLOCK_RULES=',
+            {
+                "action": "resolve"
+            },
+            {
+                "rule_set":[
+                    "geosite-cn",
+                    "geoip-cn"
+                ],
+                "action": "reject"
+            }'
+      ;;
+  esac
+  case "$(printf '%s' "${BLOCK_CN_APP:-}" | tr '[:upper:]' '[:lower:]')" in
+    true|y|yes|1)
+      DOCKER_BLOCK_RS="${DOCKER_BLOCK_RS},
+            {
+                \"tag\":\"geosite-tencent\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-tencent.srs\"
+            },
+            {
+                \"tag\":\"geosite-alibaba\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-alibaba.srs\"
+            },
+            {
+                \"tag\":\"geosite-baidu\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-baidu.srs\"
+            },
+            {
+                \"tag\":\"geosite-bytedance\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-bytedance.srs\"
+            },
+            {
+                \"tag\":\"geosite-bilibili\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-bilibili.srs\"
+            },
+            {
+                \"tag\":\"geosite-netease\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-netease.srs\"
+            },
+            {
+                \"tag\":\"geosite-xiaomi\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-xiaomi.srs\"
+            },
+            {
+                \"tag\":\"geosite-jd\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-jd.srs\"
+            },
+            {
+                \"tag\":\"geosite-meituan\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-meituan.srs\"
+            },
+            {
+                \"tag\":\"geosite-kuaishou\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-kuaishou.srs\"
+            }"
+      DOCKER_BLOCK_RULES="${DOCKER_BLOCK_RULES},
+            {
+                \"rule_set\":[
+                    \"geosite-tencent\",
+                    \"geosite-alibaba\",
+                    \"geosite-baidu\",
+                    \"geosite-bytedance\",
+                    \"geosite-bilibili\",
+                    \"geosite-netease\",
+                    \"geosite-xiaomi\",
+                    \"geosite-jd\",
+                    \"geosite-meituan\",
+                    \"geosite-kuaishou\"
+                ],
+                \"action\": \"reject\"
+            }"
+      ;;
+  esac
+
   # 生成 route 配置
   cat > ${WORK_DIR}/conf/03_route.json << EOF
 {
@@ -292,12 +405,12 @@ EOF
                 "type":"remote",
                 "format":"binary",
                 "url":"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-openai.srs"
-            }
+            }${DOCKER_BLOCK_RS}
         ],
         "rules":[
             {
                 "action": "sniff"
-            },
+            }${DOCKER_BLOCK_RULES},
             {
                 "action": "resolve",
                 "domain":[
