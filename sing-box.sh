@@ -2183,7 +2183,9 @@ toggle_block_rule() {
   grep -q '"geosite-cn"' "$ROUTE_FILE" && CUR_CN=true
   grep -q '"geosite-tencent"' "$ROUTE_FILE" && CUR_APP=true
   NEW_CN=$CUR_CN; NEW_APP=$CUR_APP
-  if [ "$KIND" = 'cn' ]; then if [ "$CUR_CN" = 'true' ]; then NEW_CN=false; else NEW_CN=true; fi; else if [ "$CUR_APP" = 'true' ]; then NEW_APP=false; else NEW_APP=true; fi; fi
+  if [ "$KIND" = 'cn' ]; then
+    if [ "$CUR_CN" = 'true' ]; then NEW_CN=false; else NEW_CN=true; fi
+  elif [ "$CUR_APP" = 'true' ]; then NEW_APP=false; else NEW_APP=true; fi
   ANY_ON=false; if [ "$NEW_CN" = 'true' ] || [ "$NEW_APP" = 'true' ]; then ANY_ON=true; fi
 
   cp "$ROUTE_FILE" "$ROUTE_FILE.bak"
