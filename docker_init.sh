@@ -282,10 +282,11 @@ EOF
 EOF
 
 
-  # C-01 / C-02 屏蔽开关（环境变量 BLOCK_CN / BLOCK_CN_APP=true 开启，默认关）
-  DOCKER_BLOCK_RS=''; DOCKER_BLOCK_RULES=''
+  # C-01 / C-02 屏蔽开关（环境变量 BLOCK_CN / BLOCK_CN_APP；2026-12-09 定版默认开启，显式 false 才关）
+  DOCKER_BLOCK_RS=''; DOCKER_BLOCK_RULES=''; DOCKER_HIJACK=''; DOCKER_DNS_RULES=''; DOCKER_DNS_TAGS=''
   case "$(printf '%s' "${BLOCK_CN:-}" | tr '[:upper:]' '[:lower:]')" in
-    true|y|yes|1)
+    false|n|no|0) ;;
+    *)
       DOCKER_BLOCK_RS=',
             {
                 "tag":"geosite-cn",
@@ -310,10 +311,12 @@ EOF
                 ],
                 "action": "reject"
             }'
+      DOCKER_DNS_TAGS='"geosite-cn"'
       ;;
   esac
   case "$(printf '%s' "${BLOCK_CN_APP:-}" | tr '[:upper:]' '[:lower:]')" in
-    true|y|yes|1)
+    false|n|no|0) ;;
+    *)
       DOCKER_BLOCK_RS="${DOCKER_BLOCK_RS},
             {
                 \"tag\":\"geosite-tencent\",
@@ -755,8 +758,23 @@ EOF
                 ],
                 \"action\": \"reject\"
             }"
+      DOCKER_DNS_TAGS="${DOCKER_DNS_TAGS:+$DOCKER_DNS_TAGS,}\"geosite-tencent\",\"geosite-alibaba\",\"geosite-baidu\",\"geosite-bytedance\",\"geosite-douyin\",\"geosite-bilibili\",\"geosite-netease\",\"geosite-xiaomi\",\"geosite-jd\",\"geosite-meituan\",\"geosite-kuaishou\",\"geosite-pinduoduo\",\"geosite-didi\",\"geosite-zhihu\",\"geosite-iqiyi\",\"geosite-youku\",\"geosite-sina\",\"geosite-douban\",\"geosite-xiaohongshu\",\"geosite-mihoyo\",\"geosite-huawei\",\"geosite-oppo\",\"geosite-vivo\",\"geosite-lenovo\",\"geosite-ctrip\",\"geosite-sogou\",\"geosite-douyu\",\"geosite-huya\",\"geosite-acfun\",\"geosite-ximalaya\",\"geosite-unionpay\",\"geosite-amap\",\"geosite-eleme\",\"geosite-cctv\",\"geosite-icbc\",\"geosite-ccb\",\"geosite-pingan\",\"geosite-chinamobile\",\"geosite-chinaunicom\",\"geosite-yuanfudao\",\"geosite-zuoyebang\",\"geosite-xueersi\",\"geosite-dingtalk\",\"geosite-kugou\",\"geosite-kuwo\",\"geosite-sohu\",\"geosite-jiemian\",\"geosite-36kr\",\"geosite-jianshu\",\"geosite-csdn\",\"geosite-cnblogs\",\"geosite-oschina\",\"geosite-segmentfault\",\"geosite-juejin\",\"geosite-category-bank-cn\",\"geosite-category-securities-cn\",\"geosite-abc\",\"geosite-boc\",\"geosite-cmb\",\"geosite-citic\",\"geosite-eastmoney\",\"geosite-xueqiu\""
       ;;
   esac
+  if [ -n "$DOCKER_DNS_TAGS" ]; then
+    DOCKER_HIJACK=',
+            {
+                "port": 53,
+                "action": "hijack-dns"
+            }'
+    DOCKER_DNS_RULES=",
+        \"rules\":[
+            {
+                \"rule_set\":[${DOCKER_DNS_TAGS}],
+                \"action\": \"reject\"
+            }
+        ]"
+  fi
 
   # 生成 route 配置
   cat > ${WORK_DIR}/conf/03_route.json << EOF
@@ -774,7 +792,7 @@ EOF
         "rules":[
             {
                 "action": "sniff"
-            }${DOCKER_BLOCK_RULES},
+            }${DOCKER_HIJACK}${DOCKER_BLOCK_RULES},
             {
                 "action": "resolve",
                 "domain":[
@@ -823,7 +841,7 @@ EOF
             {
                 "type":"local"
             }
-        ],
+        ]${DOCKER_DNS_RULES},
         "strategy": "${STRATEGY}"
     }
 }

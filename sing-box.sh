@@ -31,8 +31,8 @@ IS_ARGO=''  # Argo 状态；留空时由 argo.service 自动探测
 ARGO_EXPLICIT=false  # ARGO 是否由配置或命令行显式设置
 SUBSCRIBE_EXPLICIT=false  # SUBSCRIBE 是否显式设置；用于区分显式 false 与留空默认
 SUBSCRIBE_DYNAMIC_INTENT=false  # SUBSCRIBE=dynamic 的安装期意图
-BLOCK_CN=''  # C-01 屏蔽中国大陆域名+IP；留空=沿用现有配置状态，默认关。可经 --BLOCK_CN / 配置文件 / sb -G / 已装菜单设置
-BLOCK_CN_APP=''  # C-02 屏蔽中国国内应用（主流厂商域名集）；留空=沿用现有配置状态，默认关。可经 --BLOCK_CN_APP / 配置文件 / sb -H / 已装菜单设置
+BLOCK_CN=''  # C-01 屏蔽中国大陆域名+IP；留空=新装默认开、已装沿用现有状态。可经 --BLOCK_CN / 配置文件 / sb -G / 已装菜单设置
+BLOCK_CN_APP=''  # C-02 屏蔽中国国内应用（主流厂商域名集）；留空=新装默认开、已装沿用现有状态。可经 --BLOCK_CN_APP / 配置文件 / sb -H / 已装菜单设置
 IS_DYNAMIC_SUB=''  # 动态订阅状态；留空时由 nginx.conf 自动探测
 ARGO_INSTALLED=false  # Argo 守护进程文件是否存在
 ARGO_RUNNING=false  # Argo 服务当前是否运行
@@ -2168,16 +2168,26 @@ block_rule_tags() {
 }
 
 toggle_block_rule() {
-  local KIND="$1" MARKER NAME_TEXT TAGS ROUTE_FILE DEFS_JSON SET_JSON T
+  local KIND="$1" MARKER NAME_TEXT TAGS ROUTE_FILE DNS_FILE DEFS_JSON SET_JSON T
   if [ "$KIND" = 'cn' ]; then MARKER='geosite-cn'; NAME_TEXT=$(text 217); else MARKER='geosite-tencent'; NAME_TEXT=$(text 219); fi
   TAGS=$(block_rule_tags "$KIND")
 
   check_install
   [ "${STATUS[0]}" = "$(text 26)" ] && error "\n Sing-box $(text 26) \n"
   ROUTE_FILE="${WORK_DIR}/conf/03_route.json"
+  DNS_FILE="${WORK_DIR}/conf/05_dns.json"
   [ -s "$ROUTE_FILE" ] || error "\n $NAME_TEXT $(text 38) \n"
 
+  # 切换后的预期状态（另一组保持现状）
+  local CUR_CN=false CUR_APP=false NEW_CN NEW_APP ANY_ON
+  grep -q '"geosite-cn"' "$ROUTE_FILE" && CUR_CN=true
+  grep -q '"geosite-tencent"' "$ROUTE_FILE" && CUR_APP=true
+  NEW_CN=$CUR_CN; NEW_APP=$CUR_APP
+  if [ "$KIND" = 'cn' ]; then if [ "$CUR_CN" = 'true' ]; then NEW_CN=false; else NEW_CN=true; fi; else if [ "$CUR_APP" = 'true' ]; then NEW_APP=false; else NEW_APP=true; fi; fi
+  ANY_ON=false; if [ "$NEW_CN" = 'true' ] || [ "$NEW_APP" = 'true' ]; then ANY_ON=true; fi
+
   cp "$ROUTE_FILE" "$ROUTE_FILE.bak"
+  [ -s "$DNS_FILE" ] && cp "$DNS_FILE" "$DNS_FILE.bak"
   DEFS_JSON=''; SET_JSON=''
   for T in $TAGS; do
     # geoip-* 规则集在 SagerNet/sing-geoip 仓，geosite-* 在 sing-geosite 仓
@@ -2187,7 +2197,7 @@ toggle_block_rule() {
   done
 
   if grep -q "\"$MARKER\"" "$ROUTE_FILE"; then
-    # 关闭：删引用了本组任一规则集的 reject 规则 + 删本组 rule_set 定义
+    # 关闭：删引用了本组任一规则集的 reject 规则 + 删本组 rule_set 定义 + 删本组 resolve 规则（仅 cn）
     jq_exec --argjson tags "[$SET_JSON]" --arg kind "$KIND" '
       .route.rules |= map(select( ((.action // "") == "reject" and ([(.rule_set // [])[] | . as $x | select($tags | index($x) != null)] | length) > 0) | not ))
       | .route.rules |= map(select( ($kind == "cn" and (.action // "") == "resolve" and (.domain == null) and (.rule_set == null) and (.outbound == null)) | not ))
@@ -2195,21 +2205,47 @@ toggle_block_rule() {
     ' "$ROUTE_FILE" > "$ROUTE_FILE.tmp" 2>/dev/null
     local TARGET_STATE=27
   else
-    # 开启：补 rule_set 定义（去重），reject 规则插到 sniff 之后
+    # 开启：补 rule_set 定义（去重），reject 规则插到 sniff 之后（cn 组先插 resolve）
     jq_exec --argjson defs "[$DEFS_JSON]" --argjson setnames "[$SET_JSON]" --arg kind "$KIND" '
       .route.rule_set = (((.route.rule_set // []) | map(select(.tag as $t | ($defs | map(.tag) | index($t) == null)))) + $defs)
       | .route.rules = (
-          [ .route.rules[] | select(.action == "sniff") ]
+          [ .route.rules[] | select(.action == "sniff" or .action == "hijack-dns") ]
           + (if $kind == "cn" then [{"action": "resolve"}] else [] end)
           + [ {"rule_set": $setnames, "action": "reject"} ]
-          + [ .route.rules[] | select(.action != "sniff") ]
+          + [ .route.rules[] | select(.action != "sniff" and .action != "hijack-dns") ]
         )
     ' "$ROUTE_FILE" > "$ROUTE_FILE.tmp" 2>/dev/null
     local TARGET_STATE=28
   fi
+  [ -s "$ROUTE_FILE.tmp" ] || { rm -f "$ROUTE_FILE.bak" "$DNS_FILE.bak"; error "\n $NAME_TEXT: $(text $TARGET_STATE) $(text 38) \n"; }
 
+  # DNS 接管同步：任一开启 → route 加 hijack-dns 规则 + 05_dns 加 reject 规则（并集）；全关 → 两处都撤
+  local ALL_TAGS UNION_JSON='' UT
+  ALL_TAGS="$(block_rule_tags cn | sed 's/geoip-cn//') $(block_rule_tags app)"
+  for UT in $ALL_TAGS; do UNION_JSON="${UNION_JSON:+$UNION_JSON,}\"$UT\""; done
+  jq_exec --argjson union "[$UNION_JSON]" --argjson anyset "[$SET_JSON]" --arg anyon "$ANY_ON" '
+    .route.rules |= map(select((.action // "") != "hijack-dns"))
+    | .route.rules = (
+        (if $anyon == "true" then
+          [ .route.rules[] | select(.action == "sniff") ] + [{"port": 53, "action": "hijack-dns"}] + [ .route.rules[] | select(.action != "sniff") ]
+        else .route.rules end)
+      )
+  ' "$ROUTE_FILE.tmp" > "$ROUTE_FILE.tmp2" 2>/dev/null && mv "$ROUTE_FILE.tmp2" "$ROUTE_FILE.tmp"
+
+  if [ -s "$DNS_FILE" ]; then
+    jq_exec --argjson union "[$UNION_JSON]" --arg anyon "$ANY_ON" '
+      .dns.rules = (
+          ((.dns.rules // []) | map(select( ((.action // "") == "reject" and ([(.rule_set // [])[] | . as $x | select($union | index($x) != null)] | length) > 0) | not )))
+          | (if $anyon == "true" then [{"rule_set": $union, "action": "reject"}] + . else . end)
+        )
+      | if (.dns.rules | length) == 0 then del(.dns.rules) else . end
+    ' "$DNS_FILE" > "$DNS_FILE.tmp" 2>/dev/null
+  fi
+
+  local OK=false
   if [ -s "$ROUTE_FILE.tmp" ]; then
     mv "$ROUTE_FILE.tmp" "$ROUTE_FILE"
+    [ -s "$DNS_FILE.tmp" ] && mv "$DNS_FILE.tmp" "$DNS_FILE"
     if ${WORK_DIR}/sing-box check -C ${WORK_DIR}/conf >/dev/null 2>&1; then
       local SB_PID_AFTER
       cmd_systemctl reload sing-box >/dev/null 2>&1
@@ -2219,14 +2255,16 @@ toggle_block_rule() {
       else
         SB_PID_AFTER=$(systemctl show -p MainPID sing-box 2>/dev/null | awk -F= '{print $2}')
       fi
-      if [ -n "$SB_PID_AFTER" ] && [ "$SB_PID_AFTER" != '0' ]; then
-        rm -f "$ROUTE_FILE.bak"
-        info "\n $NAME_TEXT: $(text $TARGET_STATE) $(text 37) \n"
-        return 0
-      fi
+      if [ -n "$SB_PID_AFTER" ] && [ "$SB_PID_AFTER" != '0' ]; then OK=true; fi
     fi
   fi
+  if [ "$OK" = 'true' ]; then
+    rm -f "$ROUTE_FILE.bak" "$DNS_FILE.bak"
+    info "\n $NAME_TEXT: $(text $TARGET_STATE) $(text 37) \n"
+    return 0
+  fi
   mv -f "$ROUTE_FILE.bak" "$ROUTE_FILE"
+  [ -s "$DNS_FILE.bak" ] && mv -f "$DNS_FILE.bak" "$DNS_FILE"
   cmd_systemctl reload sing-box >/dev/null 2>&1
   error "\n $NAME_TEXT: $(text $TARGET_STATE) $(text 38) \n"
 }
@@ -5045,19 +5083,28 @@ EOF
   fi
 
   # C-01 / C-02 屏蔽开关判定：显式变量（--BLOCK_CN / --BLOCK_CN_APP / 配置文件）优先；
-  # 未显式设置时沿用现有 03_route.json 的状态，协议变更等重生配置不丢开关。默认关。
+  # 未显式设置时：已有配置沿用其状态（重生配置不丢开关）；全新安装默认开启（2026-12-09 用户定版）。
   case "$(printf '%s' "${BLOCK_CN:-}" | tr '[:upper:]' '[:lower:]')" in
     true|y|yes|1) BLOCK_CN=true ;;
     false|n|no|0) BLOCK_CN=false ;;
-    *) if [ -s ${WORK_DIR}/conf/03_route.json ] && grep -q '"geosite-cn"' ${WORK_DIR}/conf/03_route.json; then BLOCK_CN=true; else BLOCK_CN=false; fi ;;
+    *) if [ -s ${WORK_DIR}/conf/03_route.json ]; then if grep -q '"geosite-cn"' ${WORK_DIR}/conf/03_route.json; then BLOCK_CN=true; else BLOCK_CN=false; fi; else BLOCK_CN=true; fi ;;
   esac
   case "$(printf '%s' "${BLOCK_CN_APP:-}" | tr '[:upper:]' '[:lower:]')" in
     true|y|yes|1) BLOCK_CN_APP=true ;;
     false|n|no|0) BLOCK_CN_APP=false ;;
-    *) if [ -s ${WORK_DIR}/conf/03_route.json ] && grep -q '"geosite-tencent"' ${WORK_DIR}/conf/03_route.json; then BLOCK_CN_APP=true; else BLOCK_CN_APP=false; fi ;;
+    *) if [ -s ${WORK_DIR}/conf/03_route.json ]; then if grep -q '"geosite-tencent"' ${WORK_DIR}/conf/03_route.json; then BLOCK_CN_APP=true; else BLOCK_CN_APP=false; fi; else BLOCK_CN_APP=true; fi ;;
   esac
 
-  local BLOCKCN_RULE_SET='' BLOCKCN_RULES='' BLOCKAPP_RULE_SET='' BLOCKAPP_RULES=''
+  local BLOCKCN_RULE_SET='' BLOCKCN_RULES='' BLOCKAPP_RULE_SET='' BLOCKAPP_RULES='' BLOCK_HIJACK_RULES='' BLOCK_DNS_TAGS=''
+  if [ "$BLOCK_CN" = 'true' ] || [ "$BLOCK_CN_APP" = 'true' ]; then
+    # DNS 接管：经节点的 DNS 查询（53 端口）劫持到本机 DNS 模块，配合 05_dns 的 reject 规则在解析阶段拦截
+    BLOCK_HIJACK_RULES=",
+            {
+                \"port\": 53,
+                \"action\": \"hijack-dns\"
+            }"
+  fi
+  if [ "$BLOCK_CN" = 'true' ]; then BLOCK_DNS_TAGS='"geosite-cn"'; fi
   if [ "$BLOCK_CN" = 'true' ]; then
     BLOCKCN_RULE_SET='{
                 "tag":"geosite-cn",
@@ -5526,6 +5573,12 @@ EOF
             }"
   fi
 
+  if [ "$BLOCK_CN_APP" = 'true' ]; then
+    local APP_DNS_TAGS
+    APP_DNS_TAGS=$(block_rule_tags app | sed 's/ /","/g; s/^/"/; s/$/"/')
+    BLOCK_DNS_TAGS="${BLOCK_DNS_TAGS:+$BLOCK_DNS_TAGS,}$APP_DNS_TAGS"
+  fi
+
   local ROUTE_RULE_SET='[]' RS_JOINED=''
   RS_JOINED="$OPENAI_RULE_SET"
   [ -n "$BLOCKCN_RULE_SET" ] && RS_JOINED="${RS_JOINED:+${RS_JOINED},
@@ -5544,7 +5597,7 @@ EOF
         "rules":[
             {
                 "action": "sniff"
-            }${BLOCKCN_RULES}${BLOCKAPP_RULES}${OPENAI_RULES}
+            }${BLOCK_HIJACK_RULES}${BLOCKCN_RULES}${BLOCKAPP_RULES}${OPENAI_RULES}
         ]
     }
 }
@@ -5571,6 +5624,16 @@ EOF
 EOF
 
   # 生成 dns 配置文件
+  local DNS_RULES_JSON=''
+  if [ -n "$BLOCK_DNS_TAGS" ]; then
+    DNS_RULES_JSON=",
+        \"rules\":[
+            {
+                \"rule_set\":[${BLOCK_DNS_TAGS}],
+                \"action\": \"reject\"
+            }
+        ]"
+  fi
   cat > ${WORK_DIR}/conf/05_dns.json << EOF
 {
     "dns":{
@@ -5579,7 +5642,7 @@ EOF
                 "type":"local",
                 "prefer_go": ${IS_PREFER_GO}
             }
-        ],
+        ]${DNS_RULES_JSON},
         "strategy": "${STRATEGY}"
     }
 }
