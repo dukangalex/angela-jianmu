@@ -686,42 +686,6 @@ EOF
                 \"type\":\"remote\",
                 \"format\":\"binary\",
                 \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-xueqiu.srs\"
-            },
-            {
-                \"tag\":\"geosite-futu\",
-                \"type\":\"remote\",
-                \"format\":\"binary\",
-                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-futu.srs\"
-            },
-            {
-                \"tag\":\"geosite-itiger\",
-                \"type\":\"remote\",
-                \"format\":\"binary\",
-                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-itiger.srs\"
-            },
-            {
-                \"tag\":\"geosite-binance\",
-                \"type\":\"remote\",
-                \"format\":\"binary\",
-                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-binance.srs\"
-            },
-            {
-                \"tag\":\"geosite-okx\",
-                \"type\":\"remote\",
-                \"format\":\"binary\",
-                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-okx.srs\"
-            },
-            {
-                \"tag\":\"geosite-huobi\",
-                \"type\":\"remote\",
-                \"format\":\"binary\",
-                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-huobi.srs\"
-            },
-            {
-                \"tag\":\"geosite-kucoin\",
-                \"type\":\"remote\",
-                \"format\":\"binary\",
-                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-kucoin.srs\"
             }"
       DOCKER_BLOCK_RULES="${DOCKER_BLOCK_RULES},
             {
@@ -787,13 +751,7 @@ EOF
                     \"geosite-cmb\",
                     \"geosite-citic\",
                     \"geosite-eastmoney\",
-                    \"geosite-xueqiu\",
-                    \"geosite-futu\",
-                    \"geosite-itiger\",
-                    \"geosite-binance\",
-                    \"geosite-okx\",
-                    \"geosite-huobi\",
-                    \"geosite-kucoin\"
+                    \"geosite-xueqiu\"
                 ],
                 \"action\": \"reject\"
             }"
