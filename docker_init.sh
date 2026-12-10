@@ -282,11 +282,10 @@ EOF
 EOF
 
 
-  # C-01 / C-02 屏蔽开关（环境变量 BLOCK_CN / BLOCK_CN_APP；2026-12-09 定版默认开启，显式 false 才关）
+  # C-01 / C-02 屏蔽开关（环境变量 BLOCK_CN / BLOCK_CN_APP；未设/为空=关，显式 true 才开）
   DOCKER_BLOCK_RS=''; DOCKER_BLOCK_RULES=''; DOCKER_HIJACK=''; DOCKER_DNS_RULES=''; DOCKER_DNS_TAGS=''
   case "$(printf '%s' "${BLOCK_CN:-}" | tr '[:upper:]' '[:lower:]')" in
-    false|n|no|0) ;;
-    *)
+    true|y|yes|1)
       DOCKER_BLOCK_RS=',
             {
                 "tag":"geosite-cn",
@@ -315,8 +314,7 @@ EOF
       ;;
   esac
   case "$(printf '%s' "${BLOCK_CN_APP:-}" | tr '[:upper:]' '[:lower:]')" in
-    false|n|no|0) ;;
-    *)
+    true|y|yes|1)
       DOCKER_BLOCK_RS="${DOCKER_BLOCK_RS},
             {
                 \"tag\":\"geosite-tencent\",

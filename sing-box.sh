@@ -31,8 +31,8 @@ IS_ARGO=''  # Argo 状态；留空时由 argo.service 自动探测
 ARGO_EXPLICIT=false  # ARGO 是否由配置或命令行显式设置
 SUBSCRIBE_EXPLICIT=false  # SUBSCRIBE 是否显式设置；用于区分显式 false 与留空默认
 SUBSCRIBE_DYNAMIC_INTENT=false  # SUBSCRIBE=dynamic 的安装期意图
-BLOCK_CN=''  # C-01 屏蔽中国大陆域名+IP；留空=新装默认开、已装沿用现有状态。可经 --BLOCK_CN / 配置文件 / sb -G / 已装菜单设置
-BLOCK_CN_APP=''  # C-02 屏蔽中国国内应用（主流厂商域名集）；留空=新装默认开、已装沿用现有状态。可经 --BLOCK_CN_APP / 配置文件 / sb -H / 已装菜单设置
+BLOCK_CN=''  # C-01 屏蔽中国大陆域名+IP；留空=默认关、已装沿用现有状态。可经 --BLOCK_CN / 配置文件 / sb -G / 已装菜单设置
+BLOCK_CN_APP=''  # C-02 屏蔽中国国内应用（主流厂商域名集）；留空=默认关、已装沿用现有状态。可经 --BLOCK_CN_APP / 配置文件 / sb -H / 已装菜单设置
 IS_DYNAMIC_SUB=''  # 动态订阅状态；留空时由 nginx.conf 自动探测
 ARGO_INSTALLED=false  # Argo 守护进程文件是否存在
 ARGO_RUNNING=false  # Argo 服务当前是否运行
@@ -5085,16 +5085,16 @@ EOF
   fi
 
   # C-01 / C-02 屏蔽开关判定：显式变量（--BLOCK_CN / --BLOCK_CN_APP / 配置文件）优先；
-  # 未显式设置时：已有配置沿用其状态（重生配置不丢开关）；全新安装默认开启（2026-12-09 用户定版）。
+  # 未显式设置时：已有配置沿用其状态（重生配置不丢开关）；全新安装默认关闭——屏蔽是防滥用自选项，不拦正常使用（2026-12-09 用户纠正定版）。
   case "$(printf '%s' "${BLOCK_CN:-}" | tr '[:upper:]' '[:lower:]')" in
     true|y|yes|1) BLOCK_CN=true ;;
     false|n|no|0) BLOCK_CN=false ;;
-    *) if [ -s ${WORK_DIR}/conf/03_route.json ]; then if grep -q '"geosite-cn"' ${WORK_DIR}/conf/03_route.json; then BLOCK_CN=true; else BLOCK_CN=false; fi; else BLOCK_CN=true; fi ;;
+    *) if [ -s ${WORK_DIR}/conf/03_route.json ]; then if grep -q '"geosite-cn"' ${WORK_DIR}/conf/03_route.json; then BLOCK_CN=true; else BLOCK_CN=false; fi; else BLOCK_CN=false; fi ;;
   esac
   case "$(printf '%s' "${BLOCK_CN_APP:-}" | tr '[:upper:]' '[:lower:]')" in
     true|y|yes|1) BLOCK_CN_APP=true ;;
     false|n|no|0) BLOCK_CN_APP=false ;;
-    *) if [ -s ${WORK_DIR}/conf/03_route.json ]; then if grep -q '"geosite-tencent"' ${WORK_DIR}/conf/03_route.json; then BLOCK_CN_APP=true; else BLOCK_CN_APP=false; fi; else BLOCK_CN_APP=true; fi ;;
+    *) if [ -s ${WORK_DIR}/conf/03_route.json ]; then if grep -q '"geosite-tencent"' ${WORK_DIR}/conf/03_route.json; then BLOCK_CN_APP=true; else BLOCK_CN_APP=false; fi; else BLOCK_CN_APP=false; fi ;;
   esac
 
   local BLOCKCN_RULE_SET='' BLOCKCN_RULES='' BLOCKAPP_RULE_SET='' BLOCKAPP_RULES='' BLOCK_HIJACK_RULES='' BLOCK_DNS_TAGS=''
