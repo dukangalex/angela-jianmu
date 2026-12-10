@@ -638,6 +638,90 @@ EOF
                 \"type\":\"remote\",
                 \"format\":\"binary\",
                 \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-juejin.srs\"
+            },
+            {
+                \"tag\":\"geosite-category-bank-cn\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-bank-cn.srs\"
+            },
+            {
+                \"tag\":\"geosite-category-securities-cn\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-securities-cn.srs\"
+            },
+            {
+                \"tag\":\"geosite-abc\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-abc.srs\"
+            },
+            {
+                \"tag\":\"geosite-boc\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-boc.srs\"
+            },
+            {
+                \"tag\":\"geosite-cmb\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cmb.srs\"
+            },
+            {
+                \"tag\":\"geosite-citic\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-citic.srs\"
+            },
+            {
+                \"tag\":\"geosite-eastmoney\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-eastmoney.srs\"
+            },
+            {
+                \"tag\":\"geosite-xueqiu\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-xueqiu.srs\"
+            },
+            {
+                \"tag\":\"geosite-futu\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-futu.srs\"
+            },
+            {
+                \"tag\":\"geosite-itiger\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-itiger.srs\"
+            },
+            {
+                \"tag\":\"geosite-binance\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-binance.srs\"
+            },
+            {
+                \"tag\":\"geosite-okx\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-okx.srs\"
+            },
+            {
+                \"tag\":\"geosite-huobi\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-huobi.srs\"
+            },
+            {
+                \"tag\":\"geosite-kucoin\",
+                \"type\":\"remote\",
+                \"format\":\"binary\",
+                \"url\":\"https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-kucoin.srs\"
             }"
       DOCKER_BLOCK_RULES="${DOCKER_BLOCK_RULES},
             {
@@ -695,7 +779,21 @@ EOF
                     \"geosite-cnblogs\",
                     \"geosite-oschina\",
                     \"geosite-segmentfault\",
-                    \"geosite-juejin\"
+                    \"geosite-juejin\",
+                    \"geosite-category-bank-cn\",
+                    \"geosite-category-securities-cn\",
+                    \"geosite-abc\",
+                    \"geosite-boc\",
+                    \"geosite-cmb\",
+                    \"geosite-citic\",
+                    \"geosite-eastmoney\",
+                    \"geosite-xueqiu\",
+                    \"geosite-futu\",
+                    \"geosite-itiger\",
+                    \"geosite-binance\",
+                    \"geosite-okx\",
+                    \"geosite-huobi\",
+                    \"geosite-kucoin\"
                 ],
                 \"action\": \"reject\"
             }"
