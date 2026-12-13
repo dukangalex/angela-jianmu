@@ -55,6 +55,17 @@
   - **正常使用保障**：默认关；开关切换走 jq 原子改配置 → sing-box check → SIGHUP 热加载，任一步失败自动回滚原配置；只拦命中目标，其余流量、订阅、Argo、WARP 均不受影响。已知残余风险：远程 rule_set 首次下载失败时内核拒绝启动（与既有 OpenAI 远程规则集同一机制，缓存建立后自动走缓存）。
   - 真机/服务器冒烟未做，等用户在其服务器试用反馈。
 
+## 双栈审计与修复（2026-12-13 用户定版：代理类配置一律 IPv6/IPv4 双栈）
+
+审计范围：两脚本全部配置模板与生成路径（含运行时下载的客户端订阅模板）。结论与处置：
+
+- **服务端 DNS 策略**：原 ping 探测判定在单栈/探测失败时写 ipv4_only/ipv6_only（Docker 版探测失败默认 ipv4_only），已全部改 prefer_ipv4/prefer_ipv6；升级路径重读旧策略时同步归一化。服务端 DNS 服务器为 local 系统解析器（随主机双栈），未硬编码外部 DNS 以免改变信任面。
+- **服务端入站**：协议入站全部 listen "::"（主脚本 13 处、Docker 10 处）；127.0.0.1 仅 shadowtls 后端与 Argo/nginx 反代后的 ws 入站（本地回环 by design）。nginx 订阅站 v4+v6 双 listen。WARP wireguard endpoint 地址 v4/32+v6/128、allowed_ips 0.0.0.0/0+::/0，本就双栈。NTP/http_clients 为域名/默认拨号，双栈。
+- **客户端订阅模板（上游 fscarmen/client_template，无许可证，运行时下载）**：原为单栈——sing-box 模板 AAAA 查询直接 reject、fakeip 仅 inet4、TUN 仅 v4 地址、DNS 服务器全 v4；clash 模板 dns.ipv6=false、无 fake-ip-range6、nameserver 全 v4；clash2 无 ipv6 开关、nameserver 全 v4。处置：不 vendoring（无许可证），改为消费/落盘时幂等修补——sing-box 模板在生成订阅的 jq 管道中过滤（删 AAAA reject、fakeip 加 inet6_range fc00::/18、A+AAAA 走 fakeip、TUN 加 fdfe:dcba:9876::1/126、新增 google6 DoT v6 服务器并把 Global 模式 AAAA 路由到它、策略 *_only 归一化）；clash/clash2 模板落盘后 sed 修补（dns.ipv6=true、fake-ip-range6、nameserver/default/direct/proxy-server 各加 v6 条目；clash2 加 ipv6 开关与 v6 nameserver）。上游结构变化时 grep 守卫使修补自动跳过、不阻断生成，月度维护巡查模板结构。
+- **顺带发现并修复（数据安全）**：主脚本 WARP 注册失败时回退写死的共享账户（私钥公开在仓），与 Docker 版早已移除的同类问题一致。已改为：注册失败跳过 warp-ep 与 OpenAI 解锁分流、删残留 endpoint 文件、双语警告含处理办法，其余协议照常。共享私钥/地址已从脚本清除（git 历史中的旧值视为已公开、不可再用）。
+- **验证**：bash -n 双脚本通过；ShellCheck error 集合与修复前逐项相同；服务端基础配置三场景（WARP 成功/失败/无 TUN）生成后 sing-box 1.14.8 check 全过；客户端 sing-box 模板经修补+模拟替换后 check 通过且修补幂等；clash/clash2 修补两遍计数稳定、clash YAML 解析有效。
+- **残留（如实）**：客户端 local 直连 DNS 仍为 AliDNS DoH IPv4（223.5.5.5，返回 AAAA 正常）；纯 IPv6 客户端网络下直连域名解析无 v6 通道，代理路径（fakeip6/google6 经节点 detour）不受影响。clash 模板无 TUN 节、clash2 无 fake-ip/TUN，属模板形态本身，未新增。
+
 ## 全撤：屏蔽功能移除（2026-12-09 用户令）
 
 - 用户最终裁决：「还是不在服务端做这个，把屏蔽功能全撤了。」C-01（屏蔽大陆域名+IP）、C-02（屏蔽国内应用）及 DNS 接管已整体移除：两脚本的开关变量、判定与生成片段、已装菜单 9/10 项、`sb -G`/`sb -H` 与 `--BLOCK_CN`/`--BLOCK_CN_APP` 参数、语言条目 216–219、config.conf 两键、Docker 环境变量通道、README 功能行、CREDITS 中 mack-a 借鉴致谢，全部清零（两脚本 grep 残留引用为 0）。

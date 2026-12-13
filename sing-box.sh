@@ -483,6 +483,8 @@ E[214]="Invalid subscription value: \${VALUE}. Use true, false, or dynamic."
 C[214]="无效的订阅值：\${VALUE}。请使用 true、false 或 dynamic。"
 E[215]="Failed to download subscription templates."
 C[215]="下载订阅模板失败。"
+E[216]="WARP account registration failed. Skipping the warp-ep outbound and OpenAI unlock routing (no shared-account fallback); other protocols are unaffected. Remedy: check network access to Cloudflare, then re-run install or change protocols to retry registration."
+C[216]="WARP 账户注册失败，已跳过 warp-ep 出站与 OpenAI 解锁分流（不回退共享账户），其余协议不受影响。处理办法：检查到 Cloudflare 的网络后，重新安装或变更协议以重试注册。"
 
 # 自定义字体彩色，read 函数
 warning() { echo -e "\033[31m\033[01m$*\033[0m"; }  # 红色
@@ -3340,10 +3342,10 @@ sing-box_variables() {
       STRATEGY=prefer_ipv4
       ;;
     is_ipv4@)
-      STRATEGY=ipv4_only
+      STRATEGY=prefer_ipv4
       ;;
     @is_ipv6)
-      STRATEGY=ipv6_only
+      STRATEGY=prefer_ipv6
       ;;
     *)
       STRATEGY=prefer_ipv4
@@ -4870,18 +4872,22 @@ EOF
 
   # 生成 endpoint 配置：仅在支持 TUN 时生成 wireguard warp-ep 出站。
   # 无 TUN（Hax / OpenVZ / 部分容器）无法创建 wireguard 出站，跳过注册与生成，避免 sing-box 启动失败。
+  local WARP_READY=''
   if [ "$IS_TUN" = 'is_tun' ]; then
-    # 优先复用安装期后台预注册的缓存，否则在线注册；均失败回退共享账户
+    # 优先复用安装期后台预注册的缓存，否则在线注册。注册失败绝不回退共享账户
+    # （共享私钥等于公开身份，违数据安全底线）：跳过 warp-ep 与 OpenAI 解锁分流，
+    # 其余协议照常生成，并删掉可能残留的旧 endpoint 文件保持状态一致。
     if [ -s $TEMP_DIR/warp_account.json ] && warp_account_register "$(< "$TEMP_DIR/warp_account.json")"; then
       rm -f "$TEMP_DIR/warp_account.json"
-    elif ! warp_account_register; then
-      WARP_ADDRESS6="2606:4700:110:8a36:df92:102a:9602:fa18"
-      WARP_PRIVATE_KEY="YFYOAdbw1bKTHlNNi+aEjBM3BO7unuFC5rOkMRAz9XY="
-      WARP_RESERVED[1]=78
-      WARP_RESERVED[2]=135
-      WARP_RESERVED[3]=76
+      WARP_READY='is_warp'
+    elif warp_account_register; then
+      WARP_READY='is_warp'
+    else
+      rm -f ${WORK_DIR}/conf/02_endpoints.json
+      warning "\n $(text 216) \n"
     fi
-
+  fi
+  if [ "$WARP_READY" = 'is_warp' ]; then
     cat > ${WORK_DIR}/conf/02_endpoints.json << EOF
 {
     "endpoints":[
@@ -4919,7 +4925,7 @@ EOF
   # 生成 route 配置。OpenAI 分流依赖 warp-ep 出站，仅在支持 TUN 时添加
   # geosite-openai 规则集与分流规则；无 TUN 时保留通用 sniff / resolve 规则即可
   local OPENAI_RULE_SET OPENAI_RULES
-  if [ "$IS_TUN" = 'is_tun' ]; then
+  if [ "$IS_TUN" = 'is_tun' ] && [ "$WARP_READY" = 'is_warp' ]; then
     OPENAI_RULE_SET='{
                 "tag":"geosite-openai",
                 "type":"remote",
@@ -6153,6 +6159,35 @@ install_sing-box() {
   fi
 }
 
+# 客户端订阅模板双栈化（2026-12-13 定版：代理类配置一律 IPv6/IPv4 双栈）。
+# 上游 clash 模板 dns.ipv6=false 且无 fake-ip-range6、nameserver 全 IPv4；
+# clash2 无 ipv6 开关、nameserver 全 IPv4。此处对落盘模板做幂等修补；
+# 上游结构变化时各条修补经 grep 守卫自动跳过，不阻断订阅生成。
+# 参数：$1=clash 模板路径 $2=clash2 模板路径（可空/不存在则跳过对应文件）
+dual_stack_clash_templates() {
+  local CLASH_TPL=$1 CLASH2_TPL=$2
+  if [ -n "$CLASH_TPL" ] && [ -s "$CLASH_TPL" ]; then
+    sed -i 's/^  ipv6: false$/  ipv6: true/' "$CLASH_TPL"
+    grep -q 'fake-ip-range6' "$CLASH_TPL" || sed -i '/^  fake-ip-range:/a\  fake-ip-range6: fdfe:dcba:9876::1/64' "$CLASH_TPL"
+    grep -q '2400:3200::1' "$CLASH_TPL" || {
+      sed -i '/^    - 119\.29\.29\.29$/a\    - 2400:3200::1' "$CLASH_TPL"
+      sed -i '/^    - https:\/\/dns\.alidns\.com\/dns-query$/a\    - 2400:3200::1' "$CLASH_TPL"
+      sed -i '/^    - https:\/\/doh\.pub\/dns-query$/a\    - 2400:3200::1' "$CLASH_TPL"
+    }
+    grep -q '2606:4700:4700::1111' "$CLASH_TPL" || {
+      sed -i '/^    - https:\/\/8\.8\.8\.8\/dns-query$/a\    - https://[2606:4700:4700::1111]/dns-query' "$CLASH_TPL"
+      sed -i '/^      - https:\/\/8\.8\.8\.8\/dns-query$/a\      - https://[2606:4700:4700::1111]/dns-query' "$CLASH_TPL"
+    }
+  fi
+  if [ -n "$CLASH2_TPL" ] && [ -s "$CLASH2_TPL" ]; then
+    grep -q '^ipv6:' "$CLASH2_TPL" || sed -i '/^allow-lan:/a\ipv6: true' "$CLASH2_TPL"
+    grep -q '^  ipv6:' "$CLASH2_TPL" || sed -i '/^  enabled: true$/a\  ipv6: true' "$CLASH2_TPL"
+    grep -q '2400:3200::1' "$CLASH2_TPL" || sed -i '/^    - 223\.5\.5\.5$/a\    - 2400:3200::1' "$CLASH2_TPL"
+    grep -q '2001:4860:4860::8888' "$CLASH2_TPL" || sed -i '/^    - 8\.8\.4\.4$/a\    - 2001:4860:4860::8888' "$CLASH2_TPL"
+  fi
+  return 0
+}
+
 # 幂等准备订阅模板。下载先写 .part 再原子替换，避免动态模板复制到半写入文件。
 ensure_subscription_templates() {
   local TPL_NAME TPL_URL TPL_FILE TPL_PART MISSING=false
@@ -6173,6 +6208,7 @@ ensure_subscription_templates() {
       MISSING=true
     fi
   done
+  dual_stack_clash_templates "${TEMP_DIR}/clash" "${TEMP_DIR}/clash2"
   [ "$MISSING" != 'true' ]
 }
 
@@ -6209,6 +6245,7 @@ export_list() {
         gh_file_download 'fscarmen/client_template' 'main' "$( [ "$TPL_NAME" = 'sing-box-template' ] && echo sing-box || echo $TPL_NAME )" "${SUB_TPL_SRC}/${TPL_NAME}" "${SUBSCRIBE_TEMPLATE}/$( [ "$TPL_NAME" = 'sing-box-template' ] && echo sing-box || echo $TPL_NAME )" 2>/dev/null
       fi
     done
+    dual_stack_clash_templates "${SUB_TPL_SRC}/clash" "${SUB_TPL_SRC}/clash2"
   else
     SUB_OUT_DIR="${WORK_DIR}/subscribe"
     SUB_TPL_SRC="$TEMP_DIR"
@@ -6804,7 +6841,27 @@ snell://${UUID[23]}@${SERVER_IP_1}:${PORT_SNELL}?version=6&mode=default&reuse=1#
   {
     # 生成 sing-box SFM SFA SFI 订阅文件
     [ ! -s "${SUB_TPL_SRC}/sing-box-template" ] && gh_file_download 'fscarmen/client_template' 'main' 'sing-box' "${SUB_TPL_SRC}/sing-box-template" "${SUBSCRIBE_TEMPLATE}/sing-box" 2>/dev/null
-    cat ${SUB_TPL_SRC}/sing-box-template | sed "s#\"<OUTBOUND_REPLACE>\",#$OUTBOUND_REPLACE#; s#\"<NODE_REPLACE>\"#${NODE_REPLACE%,}#g" | ${WORK_DIR}/jq > ${SUB_OUT_DIR}/sing-box
+    cat ${SUB_TPL_SRC}/sing-box-template | sed "s#\"<OUTBOUND_REPLACE>\",#$OUTBOUND_REPLACE#; s#\"<NODE_REPLACE>\"#${NODE_REPLACE%,}#g" | ${WORK_DIR}/jq 'def dualstack:
+  if (.dns | type) != "object" then . else
+  ([.dns.servers[]? | select(.tag == "google")] | first) as $google
+  | .dns.servers = ((.dns.servers // []) | map(if .type == "fakeip" then .inet6_range = "fc00::/18" else . end))
+  | if ($google and (any(.dns.servers[]; .tag == "google6") | not))
+    then .dns.servers += [$google + {tag: "google6", server: "2001:4860:4860::8888"}] else . end
+  | .dns.rules = ((.dns.rules // []) | map(select((.action != "reject") or ((.query_type // []) != ["AAAA"]))))
+  | .dns.rules |= map(if ((.query_type // []) == ["A"]) and (.server == "fakeip") then .query_type = ["A", "AAAA"] else . end)
+  | if ($google and (any(.dns.rules[]; .server == "google6") | not))
+    then .dns.rules |= map(if .clash_mode == "Global"
+      then {clash_mode: "Global", query_type: ["AAAA"], action: "route", server: "google6"}, .
+      else . end)
+    else . end
+  | if .inbounds then .inbounds |= map(if .type == "tun" then
+      ((.address | if type == "array" then . else [.] end) as $addr
+       | .address = ($addr + (if any($addr[]; contains(":")) then [] else ["fdfe:dcba:9876::1/126"] end)))
+      else . end) else . end
+  | if .dns.strategy == "ipv4_only" then .dns.strategy = "prefer_ipv4"
+    elif .dns.strategy == "ipv6_only" then .dns.strategy = "prefer_ipv6" else . end
+  end;
+dualstack' > ${SUB_OUT_DIR}/sing-box
   } >/dev/null
 
   # 动态模板模式：7 种格式已写入模板目录，直接返回，绝不触碰 list / 统计 / 交互
@@ -7536,6 +7593,7 @@ version() {
       # 设置基础配置参数 dns.servers.prefer_go 和 dns.strategy
       local STRATEGY=$(awk -F '"' '/ipv4_only|ipv6_only|prefer_ipv4|prefer_ipv6/ && FILENAME !~ /03_route\.json/{print $(NF-1); exit}' ${WORK_DIR}/conf/0*.json)
       STRATEGY=${STRATEGY:-prefer_ipv4}
+      case "$STRATEGY" in ipv4_only) STRATEGY=prefer_ipv4 ;; ipv6_only) STRATEGY=prefer_ipv6 ;; esac
       command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-resolved && local IS_PREFER_GO=false || local IS_PREFER_GO=true
 
       # 备份旧基础配置

@@ -53,6 +53,35 @@ gh_file_download() {
 
 # 本地注册 WARP 免费账户（自有化实现）：密钥对在本机用 openssl 生成，只把公钥发往 Cloudflare 官方注册接口，私钥不出本机。
 # 输出账户 JSON（id / private_key / v6 / reserved）。
+# 客户端订阅模板双栈化（2026-12-13 定版：代理类配置一律 IPv6/IPv4 双栈）。
+# 上游 clash 模板 dns.ipv6=false 且无 fake-ip-range6、nameserver 全 IPv4；
+# clash2 无 ipv6 开关、nameserver 全 IPv4。此处对落盘模板做幂等修补；
+# 上游结构变化时各条修补经 grep 守卫自动跳过，不阻断订阅生成。
+# 参数：$1=clash 模板路径 $2=clash2 模板路径（可空/不存在则跳过对应文件）
+dual_stack_clash_templates() {
+  local CLASH_TPL=$1 CLASH2_TPL=$2
+  if [ -n "$CLASH_TPL" ] && [ -s "$CLASH_TPL" ]; then
+    sed -i 's/^  ipv6: false$/  ipv6: true/' "$CLASH_TPL"
+    grep -q 'fake-ip-range6' "$CLASH_TPL" || sed -i '/^  fake-ip-range:/a\  fake-ip-range6: fdfe:dcba:9876::1/64' "$CLASH_TPL"
+    grep -q '2400:3200::1' "$CLASH_TPL" || {
+      sed -i '/^    - 119\.29\.29\.29$/a\    - 2400:3200::1' "$CLASH_TPL"
+      sed -i '/^    - https:\/\/dns\.alidns\.com\/dns-query$/a\    - 2400:3200::1' "$CLASH_TPL"
+      sed -i '/^    - https:\/\/doh\.pub\/dns-query$/a\    - 2400:3200::1' "$CLASH_TPL"
+    }
+    grep -q '2606:4700:4700::1111' "$CLASH_TPL" || {
+      sed -i '/^    - https:\/\/8\.8\.8\.8\/dns-query$/a\    - https://[2606:4700:4700::1111]/dns-query' "$CLASH_TPL"
+      sed -i '/^      - https:\/\/8\.8\.8\.8\/dns-query$/a\      - https://[2606:4700:4700::1111]/dns-query' "$CLASH_TPL"
+    }
+  fi
+  if [ -n "$CLASH2_TPL" ] && [ -s "$CLASH2_TPL" ]; then
+    grep -q '^ipv6:' "$CLASH2_TPL" || sed -i '/^allow-lan:/a\ipv6: true' "$CLASH2_TPL"
+    grep -q '^  ipv6:' "$CLASH2_TPL" || sed -i '/^  enabled: true$/a\  ipv6: true' "$CLASH2_TPL"
+    grep -q '2400:3200::1' "$CLASH2_TPL" || sed -i '/^    - 223\.5\.5\.5$/a\    - 2400:3200::1' "$CLASH2_TPL"
+    grep -q '2001:4860:4860::8888' "$CLASH2_TPL" || sed -i '/^    - 8\.8\.4\.4$/a\    - 2001:4860:4860::8888' "$CLASH2_TPL"
+  fi
+  return 0
+}
+
 warp_register_local() {
   local PRIV_FILE=$(mktemp) PRIV_B64 PUB_B64 TOS RESP ID V6 CLIENT_ID R1 R2 R3
   openssl genpkey -algorithm X25519 -out "$PRIV_FILE" >/dev/null 2>&1 || return 1
@@ -134,10 +163,10 @@ install() {
       local STRATEGY=prefer_ipv4
       ;;
     @is_ipv6)
-      local STRATEGY=ipv6_only
+      local STRATEGY=prefer_ipv6
       ;;
     *)
-      local STRATEGY=ipv4_only
+      local STRATEGY=prefer_ipv4
       ;;
   esac
 
@@ -1146,7 +1175,7 @@ EOF
 
   # 生成 clash 订阅配置文件
   # 模板: 使用 proxy providers
-  gh_file_download 'fscarmen/client_template' 'main' 'clash' /tmp/clash.tpl "${SUBSCRIBE_TEMPLATE}/clash" >/dev/null 2>&1 && sed "s#NODE_NAME#${NODE_NAME}#g; s#PROXY_PROVIDERS_URL#https://${ARGO_DOMAIN}/${UUID}/proxies#" /tmp/clash.tpl > ${WORK_DIR}/subscribe/clash
+  gh_file_download 'fscarmen/client_template' 'main' 'clash' /tmp/clash.tpl "${SUBSCRIBE_TEMPLATE}/clash" >/dev/null 2>&1 && dual_stack_clash_templates /tmp/clash.tpl '' && sed "s#NODE_NAME#${NODE_NAME}#g; s#PROXY_PROVIDERS_URL#https://${ARGO_DOMAIN}/${UUID}/proxies#" /tmp/clash.tpl > ${WORK_DIR}/subscribe/clash
 
   # 生成 ShadowRocket 订阅配置文件
   [ "${XTLS_REALITY}" = 'true' ] && local SHADOWROCKET_SUBSCRIBE+="
@@ -1352,7 +1381,27 @@ snell://${UUID}@${SERVER_IP_1}:${PORT_SNELL}?version=6&mode=default&reuse=1#${NO
   # 模板
   local SING_BOX_JSON=$(gh_file_download 'fscarmen/client_template' 'main' 'sing-box' /tmp/sing-box.tpl "${SUBSCRIBE_TEMPLATE}/sing-box" >/dev/null 2>&1 && cat /tmp/sing-box.tpl)
 
-  echo $SING_BOX_JSON | sed "s#\"<OUTBOUND_REPLACE>\",#$OUTBOUND_REPLACE#; s#\"<NODE_REPLACE>\"#${NODE_REPLACE%,}#g" | ${WORK_DIR}/jq > ${WORK_DIR}/subscribe/sing-box
+  echo $SING_BOX_JSON | sed "s#\"<OUTBOUND_REPLACE>\",#$OUTBOUND_REPLACE#; s#\"<NODE_REPLACE>\"#${NODE_REPLACE%,}#g" | ${WORK_DIR}/jq 'def dualstack:
+  if (.dns | type) != "object" then . else
+  ([.dns.servers[]? | select(.tag == "google")] | first) as $google
+  | .dns.servers = ((.dns.servers // []) | map(if .type == "fakeip" then .inet6_range = "fc00::/18" else . end))
+  | if ($google and (any(.dns.servers[]; .tag == "google6") | not))
+    then .dns.servers += [$google + {tag: "google6", server: "2001:4860:4860::8888"}] else . end
+  | .dns.rules = ((.dns.rules // []) | map(select((.action != "reject") or ((.query_type // []) != ["AAAA"]))))
+  | .dns.rules |= map(if ((.query_type // []) == ["A"]) and (.server == "fakeip") then .query_type = ["A", "AAAA"] else . end)
+  | if ($google and (any(.dns.rules[]; .server == "google6") | not))
+    then .dns.rules |= map(if .clash_mode == "Global"
+      then {clash_mode: "Global", query_type: ["AAAA"], action: "route", server: "google6"}, .
+      else . end)
+    else . end
+  | if .inbounds then .inbounds |= map(if .type == "tun" then
+      ((.address | if type == "array" then . else [.] end) as $addr
+       | .address = ($addr + (if any($addr[]; contains(":")) then [] else ["fdfe:dcba:9876::1/126"] end)))
+      else . end) else . end
+  | if .dns.strategy == "ipv4_only" then .dns.strategy = "prefer_ipv4"
+    elif .dns.strategy == "ipv6_only" then .dns.strategy = "prefer_ipv6" else . end
+  end;
+dualstack' > ${WORK_DIR}/subscribe/sing-box
 
   # 生成二维码 url 文件
   cat > ${WORK_DIR}/subscribe/qr << EOF
