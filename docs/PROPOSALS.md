@@ -59,7 +59,9 @@
 
 制度正本 ~/workspace/dispatch/UPSTREAM-SYNC.md：上游与内核新版 7 天内检出评估入台账、安全项 48 小时；周度巡查 jianmu-upstream-weekly（每周二约 09:41 北京），吸收施工归每月 27 日月度维护批，过研究透门与基线复测。
 
-### 水位表（2026-12-19 实查）
+### 水位表（2026-12-22 周度复核，无变化；初查 2026-12-19）
+
+2026-12-22 复核（公开 GitHub API＋git ls-remote 只读）：fscarmen/sing-box main 仍 dfd84d7（compare dfd84d7...main identical，0 新提交）；SagerNet/sing-box 正式版仍 v1.14.10、预发布仍 v1.15.0-beta.4，无新 release、无新增安全/破坏性项需评估；fscarmen/client_template HEAD 仍 d33f5c2（API 限流，git ls-remote 核实），模板未变，双栈修补锚点沿用 2026-12-13 实测结论；TrustTunnel 无新实证进展。候选 U-01～U-07 状态不变，吸收仍归每月 27 日月度批。
 
 | 对象 | 我方基线 | 上游最新 | 差距 |
 |---|---|---|---|
