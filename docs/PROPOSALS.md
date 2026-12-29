@@ -59,14 +59,16 @@
 
 制度正本 ~/workspace/dispatch/UPSTREAM-SYNC.md：上游与内核新版 7 天内检出评估入台账、安全项 48 小时；周度巡查 jianmu-upstream-weekly（每周二约 09:41 北京），吸收施工归每月 27 日月度维护批，过研究透门与基线复测。
 
-### 水位表（2026-12-22 周度复核，无变化；初查 2026-12-19）
+### 水位表（2026-12-29 周度复核，有新版；初查 2026-12-19）
+
+2026-12-29 复核（公开 GitHub API＋git ls-remote/clone 只读，未登录、未运行安装脚本；API 共享出口限流，compare 拿到一条后改 git 通道逐条核 diff）：fscarmen/sing-box main 已到 23979cb，相对上次水位 dfd84d7 新增 3 提交——3724235 v1.3.33（12-23，argo 临时隧道域名 watcher）、f1f77a2 v1.3.34（12-27，mihomo Naive 输出＋h2-reality Clash 传输修复＋Docker cert_200 续期守护）、23979cb（12-28，Naive 节点补 fingerprint/quic 字段）；其中 v1.3.33 已于 12-27 月度维护登记于 MAINTENANCE.md，本轮补入候选 U-08。SagerNet/sing-box 正式版 v1.14.12（12-28，release notes 仅 Fixes and improvements，无安全/破坏性声明）、预发布 v1.15.0-beta.7（12-28，NetBird endpoint 等）；beta.5（12-23）声明 WireGuard peers 的 allowed_ips 废弃、1.17 移除，我方两脚本 WARP endpoint 仍输出 allowed_ips（0.0.0.0/0+::/0），1.14/1.15 仍有效，跟踪见 U-06。fscarmen/client_template HEAD 仍 d33f5c2，模板未变，双栈修补锚点沿用 2026-12-13 实测结论，无需重下。TrustTunnel 在全家桶 HEAD 与内核 beta.5～beta.7 release notes 均无迹象，U-07 继续观察。新增候选 U-08～U-11，吸收仍归每月 27 日月度批（h2 传输修复为小步修复，建议提前排批，已报主聊天）。
 
 2026-12-22 复核（公开 GitHub API＋git ls-remote 只读）：fscarmen/sing-box main 仍 dfd84d7（compare dfd84d7...main identical，0 新提交）；SagerNet/sing-box 正式版仍 v1.14.10、预发布仍 v1.15.0-beta.4，无新 release、无新增安全/破坏性项需评估；fscarmen/client_template HEAD 仍 d33f5c2（API 限流，git ls-remote 核实），模板未变，双栈修补锚点沿用 2026-12-13 实测结论；TrustTunnel 无新实证进展。候选 U-01～U-07 状态不变，吸收仍归每月 27 日月度批。
 
 | 对象 | 我方基线 | 上游最新 | 差距 |
 |---|---|---|---|
-| fscarmen/sing-box 全家桶 | v1.3.31（fork 点 7190fd2，2026-11-26） | v1.3.32（2026-12-10）＋1 提交（dfd84d7，12-13） | 5 提交，见候选 U-01～U-05 |
-| SagerNet/sing-box 内核 | 安装/升级自动取最新（含预发布，atom→API）；兜底钉版 1.15.0-alpha.13 | 正式版 v1.14.10（12-18）；预发布 v1.15.0-beta.4（12-19） | 无版本差（自动跟随）；兜底钉版为上游当时实测版，月度复核是否更新 |
+| fscarmen/sing-box 全家桶 | v1.3.31（fork 点 7190fd2，2026-11-26） | v1.3.34（2026-12-27）＋1 提交（23979cb，12-28） | 8 提交，见候选 U-01～U-05、U-08～U-10 |
+| SagerNet/sing-box 内核 | 安装/升级自动取最新（含预发布，atom→API）；兜底钉版 1.15.0-alpha.13 | 正式版 v1.14.12（12-28）；预发布 v1.15.0-beta.7（12-28） | 无版本差（自动跟随）；兜底钉版为上游当时实测版，月度复核是否更新 |
 | fscarmen/client_template | 双栈修补锚点对 2026-12-13 下载模板实测有效 | HEAD d33f5c2（2026-12-02） | 无差距；周度复核锚点 |
 
 ### 候选（2026-12-19 评估）
@@ -76,8 +78,12 @@
 - **U-03 卸载 fork 错误修复＋版本查询统一**（7733970，11-30，修复/改进）：nginx 停进程改 pidfile 优先（builtin 零 fork，防 LXC pids.max 吃紧时 fork EAGAIN 致卸载失败）、nginx worker 按容器核数封顶、wait_service_active 替代 sleep 猜测；版本查询 atom→API 我方已有，吸收时逐项 diff 核对；注释精简部分不收。建议：收（修复优先）。工作量中小。状态：待评估施工。
 - **U-04 sb -d 修改 nginx 端口**（4ed061e，12-10，v1.3.32，功能）：隧道回源/订阅/WS 节点随端口同步，try/Json 隧道自动同步重启 argo、Token 隧道提示面板改、reload 失败回滚原端口。价值中高（Argo 用户）。注意：上游语言条目 217/219/220/221 与我方 E/C[216]（WARP 警告）编号相邻，吸收时重编号防撞。建议：收，月度批。工作量中。状态：待评估施工。
 - **U-05 v2rayN ShadowTLS 单链合并**（dfd84d7，12-13，改进）：三条目（1-tls/2-ss/proxychain 占位）合并为单条目双 outbound detour 链，并补 brutal 参数。建议：收，小步。工作量小。状态：待评估施工。
-- **U-06 内核 1.15 废弃项跟踪**（观察）：1.15 起 TUN stack 参数废弃（1.17 移除），我方服务端与客户端模板均不输出 stack，无影响；周度巡查内核 release notes 的破坏性变更/安全修复。状态：观察中。
-- **U-07 TrustTunnel 进展**（观察）：截至 2026-12-19，fscarmen 全家桶 5 个新提交与 sing-box 内核均未见 TrustTunnel 迹象；周度巡查留意内核/同行实证进展，有再评估。状态：观察中。
+- **U-06 内核 1.15 废弃项跟踪**（观察）：1.15 起 TUN stack 参数废弃（1.17 移除），我方服务端与客户端模板均不输出 stack，无影响；周度巡查内核 release notes 的破坏性变更/安全修复。2026-12-29 补：beta.5（12-23）新增 WireGuard peers 的 allowed_ips 废弃（1.17 移除，迁移指引见内核 migration 文档）；我方两脚本 WARP endpoint 仍输出 allowed_ips 全栈两条（sing-box.sh:4908、docker_init.sh:297 实查），1.14/1.15 仍有效、不影响现行生成；上游 v1.3.33 已提前删除该字段（理由 1.15 默认首个 peer），我方吸收时须先验 1.14.x 正式版无 allowed_ips 时 WARP 路由是否仍全通，不可盲删（见 U-08）。状态：观察中。
+- **U-07 TrustTunnel 进展**（观察）：截至 2026-12-19，fscarmen 全家桶 5 个新提交与 sing-box 内核均未见 TrustTunnel 迹象；周度巡查留意内核/同行实证进展，有再评估。2026-12-29 复核：全家桶 HEAD 23979cb 全仓 grep 与内核 beta.5～beta.7 release notes 均无 TrustTunnel，无新实证。状态：观察中。
+- **U-08 v1.3.33 argo 临时隧道域名 watcher**（3724235，12-23，功能）：意图——trycloudflare 临时隧道在 cloudflared 重启后域名变化、订阅里旧域名失效；逻辑——argo 守护内嵌 30 秒 watcher，以 cloudflared PID 变化判域名变化（纯本地 ps、零网络），变化时静默 sb -n 刷新订阅不 reload 内核，首轮比对 list 旧域名覆盖手动重启场景，切 token/Json 隧道自动清理 watcher 与 argo-watch.sh；同提交删除 WireGuard endpoint 模板 allowed_ips。我方现状：无 watcher（两脚本 grep watcher/argo-watch 零命中），临时隧道用户须手动刷新；allowed_ips 仍输出（见 U-06）。价值中高（临时隧道开箱可用性），风险：新增常驻 watcher 进程与自动执行 sb -n，吸收时须逐项对 AUDIT.md 复核（不引入遥测/远程脚本/无校验下载）、allowed_ips 删除须先验 1.14.x 兼容。许可证 GPL-3.0 同仓。建议：收（watcher 部分月度批；allowed_ips 删除待兼容实证后单独定）。工作量中。验收：临时隧道重启后 30 秒内订阅域名自动更新、切 token 后 watcher 清理干净、bash -n＋生成矩阵复测。状态：待评估施工（12-27 月度维护已登记于 MAINTENANCE.md）。
+- **U-09 v1.3.34 mihomo Naive 输出＋h2-reality 传输修复＋Docker cert_200 续期守护**（f1f77a2，12-27，功能/修复）：意图——Clash/Mihomo 订阅此前不输出 Naive 节点（mihomo 已支持 type: naive），h2-reality 在 Clash 订阅写 network: http 与实际 h2 传输不符；逻辑——Clash 与 Clash2 订阅新增 Naive https/quic 双节点（protocol、udp-over-tcp、ca 复用 cert_200 单行证书、proxy-groups 引用对齐，Clash2 同步补入 h2-reality 与 Naive 并简化三数组按端口重排），h2-reality 改 network: h2，Docker Naive 新增 cert_200 到期前 24 小时续期守护（复用私钥、离线重建订阅、失败回滚、s6 cert-check 服务），另精简节点排序中间变量。我方现状实查：两脚本均无 CLASH_NAIVE/type: naive 输出（grep 0 命中），h2-reality 仍 network: http（sing-box.sh:6395、docker_init.sh:1155），Docker 无 cert 续期守护。价值高（AngelaMihomo/mihomo 客户端拿不到 Naive 节点、h2 节点传输字段错误属功能缺陷），风险：docker_init.sh 本提交 diff 约 2561 行（订阅生成抽函数重构），吸收须逐项对自家加固与双栈修补锚点复核、不可整段覆盖。许可证 GPL-3.0 同仓。建议：收；其中 h2 network: h2 为小步修复，建议提前排批，其余月度批。工作量中。验收：Clash/Clash2 订阅含 Naive 双节点且 mihomo 解析通过、h2 节点 network: h2、Docker cert 到期模拟续期与回滚、bash -n＋订阅生成矩阵复测。状态：待评估施工。
+- **U-10 Naive 节点补 fingerprint/quic 字段**（23979cb，12-28，改进）：Naive http2/quic 节点均加 fingerprint（cert_200 SHA256 指纹），quic 节点加 quic: true 与 quic-congestion-control: bbr，上游称兼容 Concord 内核；同提交统一 Naive QUIC 命名、ShadowRocket/v2rayN 等地址变量 SERVER_IP_2 改 SERVER_IP_1。我方现状：无 Clash Naive 输出（同 U-09），本项依赖 U-09 先落地。价值中（证书指纹锁定与 QUIC 参数显式，合能力显式与数据安全），风险低（字段增补）。许可证 GPL-3.0 同仓。建议：收，与 U-09 同批。工作量小。验收：生成订阅字段齐全、mihomo 解析通过。状态：待评估施工。
+- **U-11 内核 v1.14.12 与 1.15.0-beta.5～beta.7**（SagerNet/sing-box，12-23～12-28，观察）：正式版 v1.14.12（12-28）release notes 仅 Fixes and improvements，无安全修复/破坏性变更声明，我方安装/升级自动跟随、无配置适配动作；预发布 beta.6（12-24）同为 Fixes，beta.7（12-28）新增 NetBird endpoint/DNS server 与 ip_match_ptr DNS 规则项，beta.5（12-23）多 WireGuard peer/Tailscale 出口、MASQUE 按用户路由授权等，均为预发布不计正式水位。allowed_ips 废弃已并入 U-06。建议：观察，1.15 正式版发布时再评估 NetBird 等是否入候选。状态：观察中。
 
 ## 双栈审计与修复（2026-12-13 用户定版：代理类配置一律 IPv6/IPv4 双栈）
 
